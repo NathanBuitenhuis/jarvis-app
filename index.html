@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Jarvis</title>
 <link rel="manifest" href="manifest.webmanifest">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' https://api.github.com;img-src 'self' data: blob:;script-src 'self' 'unsafe-inline';form-action 'none';base-uri 'none';object-src 'none'">
 <meta name="theme-color" content="#03050a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -814,7 +815,7 @@ const ST={idle:"STANDBY",listen:"LUISTERT",think:"DENKT NA",speak:"SPREEKT"};
 window.setCoreState=s=>{jState=s;$("sysState").textContent=ST[s]||"STANDBY";$("sysState").className=s};
 function thumb(){try{const c=document.createElement("canvas");c.width=c.height=120;const s=Math.min(canvas.width,canvas.height)*.74;c.getContext("2d").drawImage(canvas,(canvas.width-s)/2,(canvas.height-s)/2,s,s,0,0,120,120);
   const t=c.toDataURL("image/jpeg",.72);const e=lib.find(m=>m.name===model.spec.name);if(e&&t.length<20000){e._t=t;model.spec._t=t;saveLib();renderLib()}}catch(e){}}
-function loop(now){requestAnimationFrame(loop);
+function loop(now){requestAnimationFrame(loop);if(window.JARVIS_PAUZE)return;
   // nooit meer dan 60 beelden per seconde (spaarstand 30), en bijna niets als het venster niet vooraan staat
   const focus=true;const gap=document.hidden?1000:!focus?250:S.saver?30:13;if(now-lastDraw<gap)return;
   const dt=Math.min(.1,(now-lastDraw)/1000);lastDraw=now;frames++;fpsN++;const t=now/1000;
@@ -1169,7 +1170,7 @@ addEventListener("gesturestart",e=>e.preventDefault());
 addEventListener("orientationchange",()=>setTimeout(()=>{resize();resetView()},300));
 if(!S.hint){S.hint=1;save();setTimeout(()=>toast("Sleep om te draaien. Twee vingers om te zoomen."),1600)}
 </script>
-<script>if(parent!==window)document.getElementById("bClean").addEventListener("click",e=>{e.preventDefault();parent.postMessage("jarvis-clean","*")})</script>
+<script src="prive.js"></script>
 <script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{})</script>
 </body>
 </html>
