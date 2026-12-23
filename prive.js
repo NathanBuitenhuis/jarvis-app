@@ -48,20 +48,21 @@ const nieuws = new Set();
 let klaarLijst = ls.get("jarvis-uit-klaar") || {};
 const hash = async t => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)))].slice(0, 10).map(x => x.toString(16).padStart(2, "0")).join("");
 let sturen = null;
+// q: {pad: {p, st: [{t, basis, text}]}} voor tekst en {"\u2192van\u2192naar": {p, naar, st: [{t}]}} voor hernoemen of weggooien, op volgorde van tijd
+const GEWOON = /^(Dagboek|Projecten|Ideeen|Kennis|Over mij)\/[^/]+\.md$/;
 const stuurPost = () => sturen || (sturen = (async () => {
-  const q = ls.get("jarvis-uit") || {}, paden = Object.keys(q);
-  if (!sleutel || !paden.length) return;
-  for (const p of paden) {
-    const st = q[p].st.filter(s => !s.weg); if (!st.length) continue;
-    const id = q[p].id || await hash(p);
-    await bewaar("inbox/" + id + ".json", oud => { const s = (oud && oud.st) || []; for (const x of st) if (!s.some(y => y.t === x.t)) s.push({t: x.t, basis: x.basis, text: x.text}); return {p, st: s}; }, "Geschreven op de telefoon");
-    const nu = ls.get("jarvis-uit") || {}; if (!nu[p]) continue;          // intussen kan er verder getypt zijn: dat wordt een nieuwe stap
-    nu[p].id = id;
+  const q = ls.get("jarvis-uit") || {}, open_ = k => q[k].st.filter(s => !s.weg), sleutels = Object.keys(q).filter(k => open_(k).length).sort((a, b) => open_(a)[0].t - open_(b)[0].t);
+  if (!sleutel || !Object.keys(q).length) return;
+  for (const k of sleutels) {
+    const {p, naar} = q[k], st = open_(k), id = q[k].id || (naar || !GEWOON.test(p) ? "x" : "") + await hash(k);
+    await bewaar("inbox/" + id + ".json", oud => { const s = (oud && oud.st) || []; for (const x of st) if (!s.some(y => y.t === x.t)) s.push(naar ? {t: x.t} : {t: x.t, basis: x.basis, text: x.text}); return {p, ...(naar && {naar}), st: s}; }, "Geschreven op de telefoon");
+    const nu = ls.get("jarvis-uit") || {}; if (!nu[k]) continue;          // intussen kan er verder getypt zijn: dat wordt een nieuwe stap
+    nu[k].id = id;
     for (const x of st) {
-      const s = nu[p].st.find(y => y.t === x.t);
-      if (s) s.weg = 1; else { const i = nu[p].st.findIndex(y => !y.weg && y.t > x.t); if (i >= 0) { nu[p].st[i].basis = x.text; nu[p].st.splice(i, 0, {...x, weg: 1}); } }
+      const s = nu[k].st.find(y => y.t === x.t);
+      if (s) s.weg = 1; else { const i = nu[k].st.findIndex(y => !y.weg && y.t > x.t); if (i >= 0) { nu[k].st[i].basis = x.text; nu[k].st.splice(i, 0, {...x, weg: 1}); } }
     }
-    nu[p].st = nu[p].st.slice(-3);
+    if (!naar && !Object.values(nu).some(x => x.naar)) nu[k].st = nu[k].st.slice(-3);
     ls.set("jarvis-uit", nu);
   }
   const k = await lees("inbox/klaar.json"); klaarLijst = k.data || {}; ls.set("jarvis-uit-klaar", klaarLijst);
@@ -73,7 +74,10 @@ const alles = () => { stuurPost(); videoPost(); };
 addEventListener("online", alles);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) alles(); else Stuur.klussen().then(k => { if (k.some(x => !x.weg)) Stuur.achtergrond(); }).catch(() => {}); });
 setInterval(() => { if (!document.hidden && navigator.onLine) Stuur.klussen().then(k => { if (k.some(x => !x.weg)) videoPost(); }).catch(() => {}); }, 15000);
-const post = {stuur: stuurPost, klaar: () => klaarLijst, bijNieuws: f => { nieuws.clear(); nieuws.add(f); }};
+const post = {stuur: stuurPost, klaar: () => klaarLijst, bijNieuws: f => { nieuws.clear(); nieuws.add(f); },
+  stuurBeeld: (naam, blob) => Stuur.voeg({id: "b" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), soort: "beeld", naam, bestand: blob}),
+  // een plaatje van de computer; staat het er nog niet, dan misschien net door de telefoon zelf verstuurd
+  beeld: async naam => { for (const map of ["bijlagen/", "inbox/beeld/"]) try { return await (await gh("/contents/" + map + encodeURIComponent(naam), {raw: true})).blob(); } catch (e) { if (e.status !== 404) throw e; } throw fout("Niet gevonden.", 404); }};
 
 /* ---------- Claude starten: een bestandje in start/ zet de GitHub-werkstroom aan ---------- */
 const gestart = {};
@@ -129,7 +133,7 @@ function maakClaude(naam, leeft) {
         // wat nog onderweg is staat er meteen bij
         const geef = async () => {
           const lijst = Object.fromEntries(Object.entries(kopie).map(([id, x]) => [id, x.d]));
-          for (const k of await Stuur.klussen().catch(() => [])) {
+          for (const k of (await Stuur.klussen().catch(() => [])).filter(k => k.soort !== "beeld")) {
             const oud = kopie[k.video || k.id];
             if (k.weg && (k.soort === "nieuw" ? oud : !oud || oud.d.bijgewerkt >= k.t) || k.weg && Date.now() - k.weg > 3600000) { Stuur.wis(k.id); continue; }
             if (k.soort === "opnieuw") { if (oud) lijst[k.video] = {...oud.d, fout: "", status: k.weg ? "wacht" : "stuurt", stuurfout: k.fout || "", bijgewerkt: k.t}; continue; }
@@ -152,7 +156,7 @@ function maakClaude(naam, leeft) {
             for (const id of Object.keys(kopie)) if (!nu.has(id)) delete kopie[id];
             etag = r && r.headers.get("etag"); ls.set("jarvis-" + map, kopie); geef();
           }
-          return Object.values(kopie).some(x => ["wacht", "kijkt", "luistert", "schrijft"].includes(x.d.status) && Date.now() - (x.d.bijgewerkt || 0) < 40 * 60000) || (await Stuur.klussen().catch(() => [])).length > 0;
+          return Object.values(kopie).some(x => ["wacht", "kijkt", "luistert", "schrijft"].includes(x.d.status) && Date.now() - (x.d.bijgewerkt || 0) < 40 * 60000) || (await Stuur.klussen().catch(() => [])).some(k => k.soort !== "beeld");
         }, 60000, mis);
       }};
       return vraag;
@@ -253,6 +257,7 @@ addEventListener("message", e => {
   const van = Object.keys(lagen).find(n => lagen[n].querySelector("iframe")?.contentWindow === e.source); if (!van) return;
   if (e.data === "jarvis-video") open("video");
   if (e.data === "jarvis-terug") dicht(van);
+  if (e.data === "jarvis-herlaad" && van === "dashboard") { dicht(van); open(van); }
 });
 document.getElementById("bClean").addEventListener("click", e => { e.preventDefault(); open("dashboard"); });
 document.getElementById("bVideo").addEventListener("click", e => { e.preventDefault(); open("video"); });

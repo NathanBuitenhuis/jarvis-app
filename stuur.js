@@ -54,6 +54,7 @@ async function een(k, sleutel) {
       } catch (e) { if (e.status === 404) return; if ((e.status !== 409 && e.status !== 422) || n > 4) throw e; await slaap(400 * (n + 1)); }
     }
   }
+  if (k.soort === "beeld") { await maak(sleutel, "inbox/beeld/" + encodeURIComponent(k.naam), b64(new Uint8Array(await k.bestand.arrayBuffer())), "Plaatje van de telefoon"); return; }
   const d = {...k.rij};
   if (k.bestand) {
     const tak = "upload-" + k.id;
@@ -79,7 +80,8 @@ async function ronde() {
     try { await een(k, sleutel); }
     catch (e) { await werkBij(k.id, {fout: e.message}); meld(); throw e; }
     // nog even laten staan tot de lijst van GitHub hem laat zien
-    await werkBij(k.id, {weg: Date.now(), bestand: null, fout: ""}); meld();
+    if (k.soort === "beeld") await wis(k.id); else await werkBij(k.id, {weg: Date.now(), bestand: null, fout: ""});
+    meld();
   }
 }
 // app en service worker nooit tegelijk; de service worker wacht op zijn beurt en neemt het over als de app stopt
