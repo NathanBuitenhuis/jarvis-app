@@ -42,6 +42,34 @@ const wis = (pad, bericht) => naElkaar(async () => {
   }
 });
 
+/* ---------- geschreven op de telefoon: eerst hier bewaard, daarna naar inbox/ in de prive-repo; de computer verwerkt het ---------- */
+const nieuws = new Set();
+let klaarLijst = ls.get("jarvis-uit-klaar") || {};
+const hash = async t => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)))].slice(0, 10).map(x => x.toString(16).padStart(2, "0")).join("");
+let sturen = null;
+const stuurPost = () => sturen || (sturen = (async () => {
+  const q = ls.get("jarvis-uit") || {}, paden = Object.keys(q);
+  if (!sleutel || !paden.length) return;
+  for (const p of paden) {
+    const st = q[p].st.filter(s => !s.weg); if (!st.length) continue;
+    const id = q[p].id || await hash(p);
+    await bewaar("inbox/" + id + ".json", oud => { const s = (oud && oud.st) || []; for (const x of st) if (!s.some(y => y.t === x.t)) s.push({t: x.t, basis: x.basis, text: x.text}); return {p, st: s}; }, "Geschreven op de telefoon");
+    const nu = ls.get("jarvis-uit") || {}; if (!nu[p]) continue;          // intussen kan er verder getypt zijn: dat wordt een nieuwe stap
+    nu[p].id = id;
+    for (const x of st) {
+      const s = nu[p].st.find(y => y.t === x.t);
+      if (s) s.weg = 1; else { const i = nu[p].st.findIndex(y => !y.weg && y.t > x.t); if (i >= 0) { nu[p].st[i].basis = x.text; nu[p].st.splice(i, 0, {...x, weg: 1}); } }
+    }
+    nu[p].st = nu[p].st.slice(-3);
+    ls.set("jarvis-uit", nu);
+  }
+  const k = await lees("inbox/klaar.json"); klaarLijst = k.data || {}; ls.set("jarvis-uit-klaar", klaarLijst);
+  nieuws.forEach(f => { try { f(); } catch (e) {} });
+})().catch(() => {}).finally(() => { sturen = null; }));
+addEventListener("online", stuurPost);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) stuurPost(); });
+const post = {stuur: stuurPost, klaar: () => klaarLijst, bijNieuws: f => { nieuws.clear(); nieuws.add(f); }};
+
 /* ---------- Claude starten: een bestandje in start/ zet de GitHub-werkstroom aan ---------- */
 const gestart = {};
 function start(soort) {
@@ -127,7 +155,7 @@ function maakClaude(naam, leeft) {
     }
     return {id: tak};
   })};
-  return {use: n => Promise.resolve({db, mcp, assets}[n] || null)};
+  return {use: n => Promise.resolve({db, mcp, assets, post}[n] || null)};
 }
 
 /* ---------- schermen ---------- */
@@ -199,7 +227,11 @@ function koppel(melding, daarna) {
   };
   d.append(v);
 }
+// toetsenbord open: het scherm past zich aan, zodat de knoppen boven het toetsenbord blijven
+const vv = window.visualViewport;
+if (vv) { const pas = () => { const open = innerHeight - vv.height > 120 && vv.scale < 1.05, d = lagen.dashboard; if (d) { d.style.bottom = open ? "auto" : ""; d.style.height = open ? vv.height + "px" : ""; d.style.top = open ? vv.offsetTop + "px" : ""; } }; vv.addEventListener("resize", pas); vv.addEventListener("scroll", pas); }
 window.jarvisPrive = {open, koppel};
+stuurPost();
 addEventListener("message", e => {
   const van = Object.keys(lagen).find(n => lagen[n].querySelector("iframe")?.contentWindow === e.source); if (!van) return;
   if (e.data === "jarvis-video") open("video");
