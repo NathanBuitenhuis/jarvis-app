@@ -1,5 +1,5 @@
 importScripts("stuur.js");
-const VERSIE="jarvis-"+"23120005";
+const VERSIE="jarvis-"+"23120006";
 const BESTANDEN=["./","index.html","stuur.js","prive.js","vendor/three.min.js","manifest.webmanifest","icons/icon-192.png","icons/icon-512.png","icons/icon-180.png"];
 self.addEventListener("install",e=>{self.skipWaiting();e.waitUntil(caches.open(VERSIE).then(c=>c.addAll(BESTANDEN)))});
 self.addEventListener("activate",e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==VERSIE).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));

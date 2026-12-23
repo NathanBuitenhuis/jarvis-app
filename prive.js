@@ -99,6 +99,32 @@ function start(soort) {
   return p;
 }
 
+/* ---------- Apple-agenda: via het doorgeefluik in Nathans eigen Cloudflare (map agenda-koppeling) ---------- */
+const agK = () => ls.get("jarvis-agenda-koppeling") || {};
+async function agVraag(url, code, d) {
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 20000);
+  try {
+    const r = await fetch(url, {method: "POST", body: JSON.stringify(d), cache: "no-store", signal: stop.signal, headers: {Authorization: "Bearer " + code, "Content-Type": "application/json"}});
+    return await r.json();
+  } catch (e) { return {soort: "net", fout: "Geen verbinding met je agenda."}; } finally { clearTimeout(t); }
+}
+const agenda = {
+  adres: () => agK().url || "",
+  sleutel() { const k = agK(); if (!k.code) { k.code = [...crypto.getRandomValues(new Uint8Array(24))].map(b => b.toString(16).padStart(2, "0")).join(""); ls.set("jarvis-agenda-koppeling", k); } return k.code; },
+  async vraag(d) {
+    const k = agK(); if (!k.url) return {soort: "los", fout: "Je Apple-agenda is nog niet gekoppeld."};
+    const r = await agVraag(k.url, k.code, d); if (r.soort === "sleutel") r.soort = "inlog"; return r;
+  },
+  async koppel(tekst) {
+    let u; try { u = new URL(/^https?:/i.test(tekst.trim()) ? tekst.trim() : "https://" + tekst.trim()); } catch (e) { u = null; }
+    if (!u || u.protocol !== "https:" || !/\.workers\.dev$/.test(u.hostname)) return {fout: "Plak het adres dat eindigt op workers.dev."};
+    const code = agenda.sleutel(), r = await agVraag(u.origin + "/", code, {op: "agendas"});
+    if (r.soort === "net") return {fout: "Op dit adres reageert niets. Klopt het adres, en is Cloudflare klaar met Deploy?"};
+    if (!r.agendas) return {fout: r.fout || "Dit adres hoort niet bij de agenda-koppeling."};
+    ls.set("jarvis-agenda-koppeling", {code, url: u.origin + "/"}); return r;
+  },
+};
+
 /* ---------- wat de pagina's gebruiken in plaats van Claude ---------- */
 function maakClaude(naam, leeft) {
   let snel = 0; const slapers = new Set(), wek = () => slapers.forEach(f => f());   // notities en video's kijken elk in hun eigen tempo
@@ -175,7 +201,7 @@ function maakClaude(naam, leeft) {
     opnieuw: async id => { await Stuur.voeg({id: "o" + id, soort: "opnieuw", video: id}); druk(5 * 60000); },
     weg: async id => { await Stuur.wis("o" + id); await Stuur.wis(id); await wis("videos/" + id + ".json", "Video uit de lijst"); druk(3000); },
   };
-  return {use: n => Promise.resolve({db, mcp, videos, post}[n] || null)};
+  return {use: n => Promise.resolve({db, mcp, videos, post, agenda}[n] || null)};
 }
 
 /* ---------- schermen ---------- */

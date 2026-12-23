@@ -1,0 +1,16 @@
+{
+  "name": "jarvis-agenda",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Doorgeefluik tussen de Jarvis-app en je eigen Apple-agenda",
+  "scripts": {"deploy": "wrangler deploy", "dev": "wrangler dev"},
+  "devDependencies": {"wrangler": "^4.0.0"},
+  "cloudflare": {
+    "label": "Agenda-koppeling voor Jarvis",
+    "bindings": {
+      "APPLE_ID": {"description": "Het mailadres van je Apple ID."},
+      "APPLE_WACHTWOORD": {"description": "Het app-specifieke wachtwoord dat je op account.apple.com hebt gemaakt. Niet je gewone wachtwoord."},
+      "APP_SLEUTEL": {"description": "De sleutel die je in de Jarvis-app hebt gekopieerd."}
+    }
+  }
+}
