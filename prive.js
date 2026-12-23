@@ -54,7 +54,7 @@ const stuurPost = () => sturen || (sturen = (async () => {
   const q = ls.get("jarvis-uit") || {}, open_ = k => q[k].st.filter(s => !s.weg), sleutels = Object.keys(q).filter(k => open_(k).length).sort((a, b) => open_(a)[0].t - open_(b)[0].t);
   if (!sleutel || !Object.keys(q).length) return;
   for (const k of sleutels) {
-    const {p, naar} = q[k], st = open_(k), id = q[k].id || (naar || !GEWOON.test(p) ? "x" : "") + await hash(k);
+    const {p, naar} = q[k], st = open_(k), verhuisd = Object.values(q).some(x => x.naar && (x.naar === p || x.p === p)), id = q[k].id || (naar || verhuisd || !GEWOON.test(p) ? "x" : "") + await hash(k);
     await bewaar("inbox/" + id + ".json", oud => { const s = (oud && oud.st) || []; for (const x of st) if (!s.some(y => y.t === x.t)) s.push(naar ? {t: x.t} : {t: x.t, basis: x.basis, text: x.text}); return {p, ...(naar && {naar}), st: s}; }, "Geschreven op de telefoon");
     const nu = ls.get("jarvis-uit") || {}; if (!nu[k]) continue;          // intussen kan er verder getypt zijn: dat wordt een nieuwe stap
     nu[k].id = id;
