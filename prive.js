@@ -101,9 +101,9 @@ function start(soort) {
 
 /* ---------- wat de pagina's gebruiken in plaats van Claude ---------- */
 function maakClaude(naam, leeft) {
-  let snel = 0, wek = () => {};
+  let snel = 0; const slapers = new Set(), wek = () => slapers.forEach(f => f());   // notities en video's kijken elk in hun eigen tempo
   const druk = ms => { snel = Date.now() + ms; wek(); };
-  const wacht = ms => new Promise(r => { const t = setTimeout(r, ms); wek = () => { clearTimeout(t); r(); }; });
+  const wacht = ms => new Promise(r => { const af = () => { clearTimeout(t); slapers.delete(af); r(); }, t = setTimeout(af, ms); slapers.add(af); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden && leeft()) wek(); });
   async function volg(kijk, traag, mis) {
     let eerste = true;
@@ -180,18 +180,18 @@ function maakClaude(naam, leeft) {
 
 /* ---------- schermen ---------- */
 const css = document.createElement("style");
-css.textContent = `.plaag{position:fixed;inset:0;z-index:900;background:#1e0f11;padding-top:env(safe-area-inset-top,0px);touch-action:auto}
-.plaag[data-naam=dashboard]{padding-bottom:env(safe-area-inset-bottom,0px)}
-.plaag iframe{display:block;width:100%;height:100%;border:0;background:#1e0f11}
-.plaag .pwacht{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;text-align:center;color:#f4e8da;font:16px/1.5 system-ui,sans-serif}
-.pform{display:flex;flex-direction:column;gap:14px;max-width:420px;width:100%;margin:0 auto;padding:24px 20px;color:#f4e8da;font:16px/1.5 system-ui,sans-serif}
-.pform h2{margin:0;font-size:24px;font-weight:600}.pform p{margin:0;color:#dcc6bc}.pform .pf{color:#ffb3a8}.pform .pf:empty{display:none}
-.pform input{font:16px system-ui,sans-serif;padding:13px 14px;border-radius:12px;border:1px solid #573238;background:#12090a;color:#f4e8da;-webkit-user-select:text;user-select:text}
-.plaag button,.plaag a.k{font:500 16px system-ui,sans-serif;min-height:46px;padding:11px 18px;border-radius:12px;border:1px solid #573238;background:transparent;color:#f4e8da;text-decoration:none;text-align:center;box-sizing:border-box}
-.plaag button.vol{background:#f4e8da;color:#1e0f11;border-color:#f4e8da}.plaag button:disabled{opacity:.5}`;
+css.textContent = `html.plaagaan,html.plaagaan body{background:#000}
+.plaag{position:fixed;inset:0;z-index:900;background:#000;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px);touch-action:auto}
+.plaag iframe{display:block;width:100%;height:100%;border:0;background:#000}
+.plaag .pwacht{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;text-align:center;color:#eef0f3;font:16px/1.5 system-ui,sans-serif}
+.pform{display:flex;flex-direction:column;gap:14px;max-width:420px;width:100%;margin:0 auto;padding:24px 20px;color:#eef0f3;font:16px/1.5 system-ui,sans-serif}
+.pform h2{margin:0;font-size:25px;font-weight:500;letter-spacing:-.025em}.pform p{margin:0;color:#9da3ad}.pform .pf{color:#ff8f8f}.pform .pf:empty{display:none}
+.pform input{font:16px system-ui,sans-serif;padding:13px 14px;border-radius:0;border:1px solid rgba(255,255,255,.3);background:#000;color:#eef0f3;-webkit-user-select:text;user-select:text}
+.plaag button,.plaag a.k{font:500 16px system-ui,sans-serif;min-height:46px;padding:11px 18px;border-radius:0;border:1px solid rgba(255,255,255,.3);background:transparent;color:#eef0f3;text-decoration:none;text-align:center;box-sizing:border-box}
+.plaag button.vol{background:#fff;color:#000;border-color:#fff}.plaag button:disabled{opacity:.5}`;
 document.head.append(css);
 const lagen = {};
-const pauze = () => { window.JARVIS_PAUZE = Object.keys(lagen).length > 0; };
+const pauze = () => { window.JARVIS_PAUZE = Object.keys(lagen).length > 0; document.documentElement.classList.toggle("plaagaan", window.JARVIS_PAUZE); };
 function laag(naam) { const d = document.createElement("div"); d.className = "plaag"; d.dataset.naam = naam; document.body.append(d); lagen[naam] = d; pauze(); return d; }
 function dicht(naam) { if (lagen[naam]) { lagen[naam].remove(); delete lagen[naam]; } if (naam === "dashboard") ls.set("jarvis-start", "deeltjes"); pauze(); }
 const el = (t, tekst, klas) => { const e = document.createElement(t); if (tekst) e.textContent = tekst; if (klas) e.className = klas; return e; };
@@ -207,22 +207,24 @@ async function haalPagina(naam) {
 }
 // de pagina mag alleen met GitHub praten; alles wat er in een notitie of video staat kan dus niets versturen
 const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline' https://fonts.googleapis.com;font-src data: https://fonts.gstatic.com;img-src data: blob:;media-src data: blob:;connect-src data: blob:;form-action 'none';base-uri 'none'">`;
-async function open(naam) {
-  if (lagen[naam]) return;
-  if (!sleutel) return koppel("", naam);
+// video is een tabblad van het dashboard: open("video") opent het dashboard op dat tabblad
+async function open(wat) {
+  const naam = "dashboard", video = wat === "video";
+  if (lagen[naam]) { if (video) { const c = window.jarvisPrive[naam], f = lagen[naam].querySelector("iframe"); if (c) c.begin = "video"; if (f) f.contentWindow.postMessage("jarvis-naar-video", "*"); } return; }
+  if (!sleutel) return koppel("", wat);
   const d = laag(naam), w = el("div", "", "pwacht"); w.append(el("div", "Laden...")); d.append(w);
   const kopie = ls.get("jarvis-app-" + naam);
   let html = kopie && kopie.html;
-  const vers = haalPagina(naam), nodig = !(html || "").includes(naam === "video" ? 'use("videos")' : 'id="tbalk"');
-  try { if (html && !nodig) html = await Promise.race([vers.catch(() => html), slaap(navigator.onLine ? 2500 : 0).then(() => html)]); else html = await vers.catch(e => { if (html && naam === "dashboard") return html; throw e; }); }
+  const vers = haalPagina(naam), nodig = !(html || "").includes('id="tvid"');
+  try { if (html && !nodig) html = await Promise.race([vers.catch(() => html), slaap(navigator.onLine ? 2500 : 0).then(() => html)]); else html = await vers.catch(e => { if (html) return html; throw e; }); }
   catch (e) {
     if (lagen[naam] !== d) return;
     const t = el("button", "Terug"); t.onclick = () => dicht(naam); w.replaceChildren(el("div", e.message), t); return;
   }
   if (lagen[naam] !== d) return;
-  if (naam === "dashboard") ls.set("jarvis-start", "clean");
-  const f = document.createElement("iframe"); f.title = naam === "video" ? "Videoanalyse" : "Clean dashboard";
-  window.jarvisPrive[naam] = maakClaude(naam, () => lagen[naam] === d);
+  if (!video) ls.set("jarvis-start", "clean");
+  const f = document.createElement("iframe"); f.title = "Jarvis";
+  window.jarvisPrive[naam] = Object.assign(maakClaude(naam, () => lagen[naam] === d), {begin: video ? "video" : ""});
   f.srcdoc = html.replace(/<head>/i, () => `<head>${CSP}<script>window.claude=parent.jarvisPrive.${naam}</` + "script>");
   const kleur = () => { try { const k = f.contentWindow.getComputedStyle(f.contentDocument.body).backgroundColor; if (!/, 0\)$/.test(k)) d.style.background = k; } catch (e) {} };
   f.onload = () => { w.remove(); kleur(); f.contentWindow.addEventListener("click", () => setTimeout(kleur, 400)); };
@@ -255,7 +257,7 @@ window.jarvisPrive = {open, koppel};
 alles();
 addEventListener("message", e => {
   const van = Object.keys(lagen).find(n => lagen[n].querySelector("iframe")?.contentWindow === e.source); if (!van) return;
-  if (e.data === "jarvis-video") open("video");
+  if (e.data === "jarvis-video") open("video");       // een dashboard van voor 23 december
   if (e.data === "jarvis-terug") dicht(van);
   if (e.data === "jarvis-herlaad" && van === "dashboard") { dicht(van); open(van); }
 });
