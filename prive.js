@@ -159,7 +159,7 @@ function maakClaude(naam, leeft) {
         // wat nog onderweg is staat er meteen bij
         const geef = async () => {
           const lijst = Object.fromEntries(Object.entries(kopie).map(([id, x]) => [id, x.d]));
-          for (const k of (await Stuur.klussen().catch(() => [])).filter(k => k.soort !== "beeld")) {
+          for (const k of (await Stuur.klussen().catch(() => [])).filter(k => k.soort !== "beeld" && k.soort !== "nacht")) {
             const oud = kopie[k.video || k.id];
             if (k.weg && (k.soort === "nieuw" ? oud : !oud || oud.d.bijgewerkt >= k.t) || k.weg && Date.now() - k.weg > 3600000) { Stuur.wis(k.id); continue; }
             if (k.soort === "opnieuw") { if (oud) lijst[k.video] = {...oud.d, fout: "", status: k.weg ? "wacht" : "stuurt", stuurfout: k.fout || "", bijgewerkt: k.t}; continue; }
@@ -182,7 +182,7 @@ function maakClaude(naam, leeft) {
             for (const id of Object.keys(kopie)) if (!nu.has(id)) delete kopie[id];
             etag = r && r.headers.get("etag"); ls.set("jarvis-" + map, kopie); geef();
           }
-          return Object.values(kopie).some(x => ["wacht", "kijkt", "luistert", "schrijft"].includes(x.d.status) && Date.now() - (x.d.bijgewerkt || 0) < 40 * 60000) || (await Stuur.klussen().catch(() => [])).some(k => k.soort !== "beeld");
+          return Object.values(kopie).some(x => ["wacht", "kijkt", "luistert", "schrijft"].includes(x.d.status) && Date.now() - (x.d.bijgewerkt || 0) < 40 * 60000) || (await Stuur.klussen().catch(() => [])).some(k => k.soort !== "beeld" && k.soort !== "nacht");
         }, 60000, mis);
       }};
       return vraag;
@@ -201,7 +201,36 @@ function maakClaude(naam, leeft) {
     opnieuw: async id => { await Stuur.voeg({id: "o" + id, soort: "opnieuw", video: id}); druk(5 * 60000); },
     weg: async id => { await Stuur.wis("o" + id); await Stuur.wis(id); await wis("videos/" + id + ".json", "Video uit de lijst"); druk(3000); },
   };
-  return {use: n => Promise.resolve({db, mcp, videos, post, agenda}[n] || null)};
+  // de nachtploeg: taken, vragen, verslagen en jouw antwoorden, elk een bestandje in nacht/
+  const nacht = {
+    volg(cb) {
+      const kopie = ls.get("jarvis-nacht") || {}; let etag;
+      const geef = async () => {
+        const r = Object.fromEntries(Object.entries(kopie).filter(([n]) => !n.startsWith("ja-")).map(([n, x]) => [n, {...x.d}]));
+        for (const [n, x] of Object.entries(kopie)) if (n.startsWith("ja-") && r[n.slice(3)]) r[n.slice(3)].antwoord = x.d;
+        for (const k of (await Stuur.klussen().catch(() => [])).filter(k => k.soort === "nacht")) {
+          if (k.weg && (kopie[k.naam] || Date.now() - k.weg > 600000)) { Stuur.wis(k.id); continue; }
+          if (!k.naam.startsWith("ja-")) r[k.naam] = {...k.data}; else if (r[k.naam.slice(3)]) Object.assign(r[k.naam.slice(3)], {antwoord: k.data, lokaal: !k.weg});
+        }
+        if (leeft()) cb(r);
+      };
+      Stuur.bij(() => { geef(); wek(); }, "nacht"); geef();
+      volg(async () => {
+        const r = await gh("/contents/nacht", {etag}).catch(e => { if (e.status === 404) return null; throw e; });
+        if (!r || r.status !== 304) {
+          const lijst = r ? (await r.json()).filter(x => x.name.endsWith(".json")) : [], nu = new Set();
+          for (const x of lijst) { const n = x.name.slice(0, -5); nu.add(n); if (!kopie[n] || kopie[n].s !== x.sha) kopie[n] = {s: x.sha, d: JSON.parse(van64((await (await gh("/git/blobs/" + x.sha)).json()).content))}; }
+          for (const n of Object.keys(kopie)) if (!nu.has(n)) delete kopie[n];
+          etag = r && r.headers.get("etag"); ls.set("jarvis-nacht", kopie); await geef();
+        }
+        return Object.values(kopie).some(x => x.d.soort === "vraag" && (x.d.status === "bezig" || x.d.gestart && x.d.status === "vraag") && Date.now() - (x.d.bijgewerkt || 0) < 40 * 60000);
+      }, 60000);
+    },
+    antwoord: (id, versie, keuze) => { druk(keuze === "ja" ? 5 * 60000 : 5000); return Stuur.voeg({id: "nja" + id, soort: "nacht", naam: "ja-" + id, bericht: keuze === "ja" ? "Start ja" : "Antwoord nee", data: {keuze, versie, t: Date.now()}}); },
+    taak: tekst => { const t = Date.now(), naam = "t" + t.toString(36) + Math.random().toString(36).slice(2, 6); druk(10000); return Stuur.voeg({id: "n" + naam, soort: "nacht", naam, bericht: "Taak voor vannacht", data: {soort: "taak", tekst, status: "wacht", gestuurd: t, bijgewerkt: t}}); },
+    weg: async naam => { await Stuur.wis("n" + naam); await wis("nacht/" + naam + ".json", "Taak voor vannacht weg"); druk(3000); },
+  };
+  return {use: n => Promise.resolve({db, mcp, videos, nacht, post, agenda}[n] || null)};
 }
 
 /* ---------- schermen ---------- */

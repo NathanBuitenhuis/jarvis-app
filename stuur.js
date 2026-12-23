@@ -22,7 +22,7 @@ const zetSleutel = k => doe("vast", "readwrite", s => s.put(k, "sleutel"));
 // alleen bijwerken als de klus er nog is: weggehaald is weggehaald
 const werkBij = (id, velden) => doe("klus", "readwrite", s => { const q = s.get(id); q.onsuccess = () => { if (q.result) s.put(Object.assign(q.result, velden)); }; return q; });
 
-const kanaal = typeof BroadcastChannel === "function" ? new BroadcastChannel("jarvis-stuur") : null, luister = new Set();
+const kanaal = typeof BroadcastChannel === "function" ? new BroadcastChannel("jarvis-stuur") : null, luister = new Map();
 const meld = () => { luister.forEach(f => f()); if (kanaal) kanaal.postMessage(1); };
 if (kanaal) kanaal.onmessage = () => luister.forEach(f => f());
 
@@ -55,6 +55,7 @@ async function een(k, sleutel) {
     }
   }
   if (k.soort === "beeld") { await maak(sleutel, "inbox/beeld/" + encodeURIComponent(k.naam), b64(new Uint8Array(await k.bestand.arrayBuffer())), "Plaatje van de telefoon"); return; }
+  if (k.soort === "nacht") { await maak(sleutel, "nacht/" + k.naam + ".json", tekst64(k.data), k.bericht); return; }
   const d = {...k.rij};
   if (k.bestand) {
     const tak = "upload-" + k.id;
@@ -89,5 +90,5 @@ let bezig = null;
 const verwerk = wacht => bezig || (bezig = (self.navigator.locks ? navigator.locks.request("jarvis-stuur", {ifAvailable: !wacht}, l => l && ronde()) : ronde()).finally(() => { bezig = null; }));
 async function achtergrond() { try { const r = await navigator.serviceWorker.ready; if (r.sync) await r.sync.register("jarvis-stuur"); } catch (e) {} }
 async function voeg(k) { await bewaar({t: Date.now(), ...k}); meld(); achtergrond(); verwerk().catch(() => {}); }
-return {voeg, verwerk, klussen, wis: async id => { await wis(id); meld(); }, zetSleutel, bij: f => { luister.clear(); luister.add(f); }, achtergrond, DEEL};
+return {voeg, verwerk, klussen, wis: async id => { await wis(id); meld(); }, zetSleutel, bij: (f, wie = "video") => { luister.set(wie, f); }, achtergrond, DEEL};
 })();
