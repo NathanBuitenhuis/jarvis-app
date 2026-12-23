@@ -1170,6 +1170,7 @@ addEventListener("gesturestart",e=>e.preventDefault());
 addEventListener("orientationchange",()=>setTimeout(()=>{resize();resetView()},300));
 if(!S.hint){S.hint=1;save();setTimeout(()=>toast("Sleep om te draaien. Twee vingers om te zoomen."),1600)}
 </script>
+<script src="stuur.js"></script>
 <script src="prive.js"></script>
 <script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{})</script>
 </body>

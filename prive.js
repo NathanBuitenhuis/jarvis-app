@@ -6,6 +6,7 @@ const NAAR_CLAUDE = {dashboard: "https://claude.ai/artifact/B4hYN6wYuboB853kNzJ9
 const SLEUTEL_LINK = "https://github.com/settings/personal-access-tokens/new?name=Jarvis-app&description=Alleen+voor+jarvis-telefoon&target_name=NathanBuitenhuis&expires_in=366&contents=write";
 const ls = {get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }, weg(k) { try { localStorage.removeItem(k); } catch (e) {} }};
 let sleutel = ls.get("jarvis-sleutel") || "";
+if (sleutel) Stuur.zetSleutel(sleutel).catch(() => {});
 const slaap = ms => new Promise(r => setTimeout(r, ms));
 const fout = (message, status) => Object.assign(new Error(message), {status});
 
@@ -66,8 +67,12 @@ const stuurPost = () => sturen || (sturen = (async () => {
   const k = await lees("inbox/klaar.json"); klaarLijst = k.data || {}; ls.set("jarvis-uit-klaar", klaarLijst);
   nieuws.forEach(f => { try { f(); } catch (e) {} });
 })().catch(() => {}).finally(() => { sturen = null; }));
-addEventListener("online", stuurPost);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) stuurPost(); });
+// video's: stuur.js regelt het versturen, ook als de app naar de achtergrond gaat
+const videoPost = () => Stuur.verwerk().catch(() => {});
+const alles = () => { stuurPost(); videoPost(); };
+addEventListener("online", alles);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) alles(); else Stuur.klussen().then(k => { if (k.some(x => !x.weg)) Stuur.achtergrond(); }).catch(() => {}); });
+setInterval(() => { if (!document.hidden && navigator.onLine) Stuur.klussen().then(k => { if (k.some(x => !x.weg)) videoPost(); }).catch(() => {}); }, 15000);
 const post = {stuur: stuurPost, klaar: () => klaarLijst, bijNieuws: f => { nieuws.clear(); nieuws.add(f); }};
 
 /* ---------- Claude starten: een bestandje in start/ zet de GitHub-werkstroom aan ---------- */
@@ -78,7 +83,7 @@ function start(soort) {
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const p = (async () => {
     await bewaar("start/" + soort + ".json", () => ({id, soort, t: Date.now()}), "Start " + soort);
-    for (const tot = Date.now() + 120000; Date.now() < tot;) {
+    for (let n = 0; n < 30; n++) {
       await slaap(4000);
       const st = await lees("status/" + soort + ".json").catch(() => null);
       if (st && st.data && st.data.id === id) { if (st.data.ok) return {}; throw fout(st.data.fout || "Claude kon niet starten.", 1); }
@@ -121,8 +126,21 @@ function maakClaude(naam, leeft) {
     collection(map) {
       const vraag = {orderBy: () => vraag, limit: () => vraag, onSnapshot(cb, mis) {
         const kopie = ls.get("jarvis-" + map) || {}; let etag;
-        const geef = () => cb({docs: Object.entries(kopie).map(([id, x]) => ({id, data: () => x.d})).sort((a, b) => (b.data().gestuurd || 0) - (a.data().gestuurd || 0)).slice(0, 100)});
-        if (Object.keys(kopie).length) geef();
+        // wat nog onderweg is staat er meteen bij
+        const geef = async () => {
+          const lijst = Object.fromEntries(Object.entries(kopie).map(([id, x]) => [id, x.d]));
+          for (const k of await Stuur.klussen().catch(() => [])) {
+            const oud = kopie[k.video || k.id];
+            if (k.weg && (k.soort === "nieuw" ? oud : !oud || oud.d.bijgewerkt >= k.t) || k.weg && Date.now() - k.weg > 3600000) { Stuur.wis(k.id); continue; }
+            if (k.soort === "opnieuw") { if (oud) lijst[k.video] = {...oud.d, fout: "", status: k.weg ? "wacht" : "stuurt", stuurfout: k.fout || "", bijgewerkt: k.t}; continue; }
+            const n = k.bestand ? Math.ceil(k.bestand.size / Stuur.DEEL) : 0;
+            lijst[k.id] = {...k.rij, ...(!k.weg && {status: "stuurt", stuurfout: k.fout || "", deel: n && Math.round((k.gedaan || 0) / n * 100), bestandmee: !!n})};
+          }
+          if (leeft()) toon(lijst);
+        };
+        Stuur.bij(() => { geef(); wek(); });
+        const toon = lijst => cb({docs: Object.entries(lijst).map(([id, d]) => ({id, data: () => d})).sort((a, b) => (b.data().gestuurd || 0) - (a.data().gestuurd || 0)).slice(0, 100)});
+        geef();
         volg(async () => {
           const r = await gh("/contents/" + map, {etag}).catch(e => { if (e.status === 404) return null; throw e; });
           if (!r || r.status !== 304) {
@@ -134,7 +152,7 @@ function maakClaude(naam, leeft) {
             for (const id of Object.keys(kopie)) if (!nu.has(id)) delete kopie[id];
             etag = r && r.headers.get("etag"); ls.set("jarvis-" + map, kopie); geef();
           }
-          return Object.values(kopie).some(x => ["wacht", "kijkt", "luistert", "schrijft"].includes(x.d.status) && Date.now() - (x.d.bijgewerkt || 0) < 40 * 60000);
+          return Object.values(kopie).some(x => ["wacht", "kijkt", "luistert", "schrijft"].includes(x.d.status) && Date.now() - (x.d.bijgewerkt || 0) < 40 * 60000) || (await Stuur.klussen().catch(() => [])).length > 0;
         }, 60000, mis);
       }};
       return vraag;
@@ -142,20 +160,18 @@ function maakClaude(naam, leeft) {
   };
   const mcp = {async callTool(server, wat) {
     if (wat !== "fire_trigger") throw Object.assign(fout("Dat kan niet in deze app.", 1), {code: "server_not_connected"});
-    await start(naam === "video" ? "video" : "verversen"); druk(6 * 60000); return {};
+    await start("verversen"); druk(6 * 60000); return {};
   }};
-  // een groot bestand gaat in stukken naar een eigen tak, die na het bekijken weer weg kan
-  const assets = {upload: file => naElkaar(async () => {
-    const tak = "upload-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), DEEL = 6 * 1048576;
-    const kop = (await (await gh("/git/ref/heads/main")).json()).object.sha;
-    await gh("/git/refs", {method: "POST", body: {ref: "refs/heads/" + tak, sha: kop}});
-    for (let i = 0, n = 0; i < file.size; i += DEEL, n++) {
-      const stuk = b64(new Uint8Array(await file.slice(i, i + DEEL).arrayBuffer()));
-      await gh("/contents/upload/deel-" + String(n).padStart(3, "0"), {method: "PUT", body: {message: "Deel " + n, content: stuk, branch: tak}});
-    }
-    return {id: tak};
-  })};
-  return {use: n => Promise.resolve({db, mcp, assets, post}[n] || null)};
+  const videos = {
+    stuur: async (rijen, bestand) => {
+      const t = Date.now(), id = "v" + t.toString(36) + Math.random().toString(36).slice(2, 6), [eerste, ...meer] = rijen;
+      const rij = {status: "wacht", gestuurd: t, bijgewerkt: t, ...eerste}; if (meer.length) rij.meer = meer;
+      await Stuur.voeg({id, soort: "nieuw", rij, bestand: bestand || null}); druk(5 * 60000);
+    },
+    opnieuw: async id => { await Stuur.voeg({id: "o" + id, soort: "opnieuw", video: id}); druk(5 * 60000); },
+    weg: async id => { await Stuur.wis("o" + id); await Stuur.wis(id); await wis("videos/" + id + ".json", "Video uit de lijst"); druk(3000); },
+  };
+  return {use: n => Promise.resolve({db, mcp, videos, post}[n] || null)};
 }
 
 /* ---------- schermen ---------- */
@@ -193,7 +209,8 @@ async function open(naam) {
   const d = laag(naam), w = el("div", "", "pwacht"); w.append(el("div", "Laden...")); d.append(w);
   const kopie = ls.get("jarvis-app-" + naam);
   let html = kopie && kopie.html;
-  try { if (html) haalPagina(naam).catch(() => {}); else html = await haalPagina(naam); }
+  const vers = haalPagina(naam), nodig = !(html || "").includes(naam === "video" ? 'use("videos")' : 'id="tbalk"');
+  try { if (html && !nodig) html = await Promise.race([vers.catch(() => html), slaap(navigator.onLine ? 2500 : 0).then(() => html)]); else html = await vers.catch(e => { if (html && naam === "dashboard") return html; throw e; }); }
   catch (e) {
     if (lagen[naam] !== d) return;
     const t = el("button", "Terug"); t.onclick = () => dicht(naam); w.replaceChildren(el("div", e.message), t); return;
@@ -221,7 +238,7 @@ function koppel(melding, daarna) {
       if (!r.private) throw fout("De map jarvis-telefoon staat openbaar. Zet hem eerst op Private.", 1);
       const oud = sleutel; sleutel = k;                      // een proefschrijf: zo weet je meteen of de sleutel genoeg mag
       try { await bewaar("status/koppeling.json", () => ({t: Date.now()}), "Telefoon gekoppeld"); } catch (e) { sleutel = oud; throw e.status === 403 || e.status === 404 ? fout("Deze sleutel mag alleen lezen. Kies bij Contents: Read and write.", 1) : e; }
-      ls.set("jarvis-sleutel", k); dicht("koppel"); if (daarna) open(daarna);
+      ls.set("jarvis-sleutel", k); Stuur.zetSleutel(k).then(videoPost, () => {}); dicht("koppel"); if (daarna) open(daarna);
     } catch (e) { f.textContent = e.status === 404 ? "Deze sleutel kan jarvis-telefoon niet zien. Kies bij Repository access die ene map." : e.message; }
     b.disabled = false;
   };
@@ -231,7 +248,7 @@ function koppel(melding, daarna) {
 const vv = window.visualViewport;
 if (vv) { const pas = () => { const open = innerHeight - vv.height > 120 && vv.scale < 1.05, d = lagen.dashboard; if (d) { d.style.bottom = open ? "auto" : ""; d.style.height = open ? vv.height + "px" : ""; d.style.top = open ? vv.offsetTop + "px" : ""; } }; vv.addEventListener("resize", pas); vv.addEventListener("scroll", pas); }
 window.jarvisPrive = {open, koppel};
-stuurPost();
+alles();
 addEventListener("message", e => {
   const van = Object.keys(lagen).find(n => lagen[n].querySelector("iframe")?.contentWindow === e.source); if (!van) return;
   if (e.data === "jarvis-video") open("video");
